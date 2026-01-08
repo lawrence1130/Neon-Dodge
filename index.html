@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Dodge</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #0a0a0c;
+            font-family: 'Orbitron', sans-serif;
+            touch-action: none; /* Prevents scrolling on mobile while playing */
+            user-select: none;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .neon-text {
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.7), 0 0 20px rgba(0, 255, 255, 0.5);
+        }
+
+        .neon-border {
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.4);
+            border: 2px solid rgba(0, 255, 255, 0.6);
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .menu-card {
+            background: rgba(10, 10, 12, 0.9);
+            padding: 2rem;
+            border-radius: 1rem;
+            text-align: center;
+            pointer-events: auto;
+            backdrop-filter: blur(10px);
+            max-width: 90%;
+            width: 400px;
+        }
+
+        .btn-glow {
+            transition: all 0.3s ease;
+            background: transparent;
+            color: #00ffff;
+            border: 2px solid #00ffff;
+            padding: 0.75rem 2rem;
+            border-radius: 0.5rem;
+            font-weight: bold;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            width: 100%;
+        }
+
+        .btn-glow:hover {
+            background: #00ffff;
+            color: #0a0a0c;
+            box-shadow: 0 0 20px #00ffff;
+        }
+
+        #stats {
+            position: absolute;
+            top: 1.5rem;
+            left: 1.5rem;
+            color: #00ffff;
+            pointer-events: none;
+            font-size: 1.2rem;
+            z-index: 20;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="stats">
+        <div class="font-bold">SCORE: <span id="current-score">0</span></div>
+        <div class="text-sm opacity-70">BEST: <span id="best-score">0</span></div>
+    </div>
+
+    <div id="ui-overlay">
+        <!-- Start Menu -->
+        <div id="start-menu" class="menu-card neon-border">
+            <h1 class="text-4xl md:text-5xl font-bold mb-4 neon-text text-cyan-400">NEON DODGE</h1>
+            <p class="text-cyan-200 mb-8 text-sm opacity-80 uppercase tracking-widest">Avoid red pulses. Collect cyan shards.</p>
+            <button id="start-btn" class="btn-glow">Initiate Session</button>
+            <div class="mt-6 text-[10px] text-cyan-600 uppercase tracking-[0.2em]">Arrows / WASD / Touch to Move</div>
+        </div>
+
+        <!-- Game Over Menu -->
+        <div id="game-over-menu" class="menu-card neon-border hidden">
+            <h2 class="text-4xl font-bold mb-2 text-red-500">SYSTEM CRASH</h2>
+            <div class="my-6">
+                <p class="text-2xl text-cyan-200">Final Score: <span id="final-score">0</span></p>
+                <p class="text-xs text-cyan-500 opacity-60 mt-1 uppercase">New Personal Best Record</p>
+            </div>
+            <button id="restart-btn" class="btn-glow">Reboot System</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const startMenu = document.getElementById('start-menu');
+        const gameOverMenu = document.getElementById('game-over-menu');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const scoreEl = document.getElementById('current-score');
+        const bestScoreEl = document.getElementById('best-score');
+        const finalScoreEl = document.getElementById('final-score');
+
+        // Game State
+        let gameState = 'START';
+        let score = 0;
+        let highscore = 0;
+        let lastTime = 0;
+        let spawnTimer = 0;
+        let shardTimer = 0;
+        let difficultyMultiplier = 1;
+
+        // Player
+        const player = {
+            x: 0, y: 0,
+            radius: 12,
+            color: '#00ffff',
+            targetX: 0, targetY: 0,
+            speed: 0.15,
+            trail: []
+        };
+
+        let enemies = [];
+        let shards = [];
+        let particles = [];
+
+        // Input Handling
+        const keys = {};
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // Pointer move handles both mouse and touch dragging
+        canvas.addEventListener('pointermove', e => {
+            player.targetX = e.clientX;
+            player.targetY = e.clientY;
+        });
+        
+        // Handle touch start to instantly set target (better responsiveness)
+        canvas.addEventListener('pointerdown', e => {
+            player.targetX = e.clientX;
+            player.targetY = e.clientY;
+        });
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (gameState === 'START') {
+                player.x = canvas.width / 2;
+                player.y = canvas.height / 2;
+                player.targetX = player.x;
+                player.targetY = player.y;
+            }
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        class Enemy {
+            constructor() {
+                const side = Math.floor(Math.random() * 4);
+                // Spawn strictly outside the canvas
+                if (side === 0) { this.x = Math.random() * canvas.width; this.y = -50; }
+                else if (side === 1) { this.x = canvas.width + 50; this.y = Math.random() * canvas.height; }
+                else if (side === 2) { this.x = Math.random() * canvas.width; this.y = canvas.height + 50; }
+                else { this.x = -50; this.y = Math.random() * canvas.height; }
+
+                const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                const speed = (2.5 + Math.random() * 2.5) * difficultyMultiplier;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.radius = 8 + Math.random() * 6;
+                this.color = '#ff3333';
+            }
+            update() { 
+                this.x += this.vx; 
+                this.y += this.vy; 
+            }
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        class Shard {
+            constructor() {
+                // Keep shards away from the absolute edges
+                this.x = Math.random() * (canvas.width - 100) + 50;
+                this.y = Math.random() * (canvas.height - 100) + 50;
+                this.radius = 6;
+                this.pulse = 0;
+            }
+            draw() {
+                this.pulse += 0.1;
+                const size = this.radius + Math.sin(this.pulse) * 2;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y - size);
+                ctx.lineTo(this.x + size, this.y);
+                ctx.lineTo(this.x, this.y + size);
+                ctx.lineTo(this.x - size, this.y);
+                ctx.closePath();
+                ctx.fillStyle = '#00ffff';
+                ctx.shadowBlur = 12;
+                ctx.shadowColor = '#00ffff';
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y; this.color = color;
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 4 + 2;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.03 + 0.02;
+            }
+            update() { 
+                this.x += this.vx; 
+                this.y += this.vy; 
+                this.life -= this.decay; 
+            }
+            draw() {
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 2, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        function spawnExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) particles.push(new Particle(x, y, color));
+        }
+
+        function initGame() {
+            score = 0;
+            difficultyMultiplier = 1;
+            enemies = [];
+            shards = [];
+            particles = [];
+            player.x = canvas.width / 2;
+            player.y = canvas.height / 2;
+            player.targetX = player.x;
+            player.targetY = player.y;
+            player.trail = [];
+            scoreEl.innerText = score;
+            gameState = 'PLAYING';
+            startMenu.classList.add('hidden');
+            gameOverMenu.classList.add('hidden');
+            
+            // Spawn initial shard immediately
+            shards.push(new Shard());
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            if (score > highscore) {
+                highscore = score;
+                bestScoreEl.innerText = highscore;
+            }
+            finalScoreEl.innerText = score;
+            gameOverMenu.classList.remove('hidden');
+            spawnExplosion(player.x, player.y, player.color);
+        }
+
+        function update(timestamp) {
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            // Background Fade Effect (Trails)
+            ctx.fillStyle = 'rgba(10, 10, 12, 0.25)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (gameState === 'PLAYING') {
+                // Movement
+                const keyboardSpeed = 8;
+                if (keys['ArrowUp'] || keys['KeyW']) player.targetY -= keyboardSpeed;
+                if (keys['ArrowDown'] || keys['KeyS']) player.targetY += keyboardSpeed;
+                if (keys['ArrowLeft'] || keys['KeyA']) player.targetX -= keyboardSpeed;
+                if (keys['ArrowRight'] || keys['KeyD']) player.targetX += keyboardSpeed;
+
+                // Keep target within bounds
+                player.targetX = Math.max(player.radius, Math.min(canvas.width - player.radius, player.targetX));
+                player.targetY = Math.max(player.radius, Math.min(canvas.height - player.radius, player.targetY));
+
+                // Lerp towards target
+                player.x += (player.targetX - player.x) * player.speed;
+                player.y += (player.targetY - player.y) * player.speed;
+
+                // Trail Update
+                player.trail.push({x: player.x, y: player.y});
+                if (player.trail.length > 10) player.trail.shift();
+
+                // Spawning Logic
+                spawnTimer += deltaTime;
+                if (spawnTimer > (900 / difficultyMultiplier)) {
+                    enemies.push(new Enemy());
+                    spawnTimer = 0;
+                    difficultyMultiplier += 0.006;
+                }
+
+                // Ensure there is always at least one shard if fewer than max
+                if (shards.length < 4) {
+                    shardTimer += deltaTime;
+                    // Spawn faster if no shards exist
+                    const shardSpawnRate = shards.length === 0 ? 200 : 1500;
+                    if (shardTimer > shardSpawnRate) {
+                        shards.push(new Shard());
+                        shardTimer = 0;
+                    }
+                }
+
+                // Enemy Processing
+                enemies.forEach((enemy, index) => {
+                    enemy.update();
+                    enemy.draw();
+                    const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                    if (dist < player.radius + enemy.radius) gameOver();
+                    
+                    // Remove enemies that are far off screen
+                    if (enemy.x < -150 || enemy.x > canvas.width + 150 || enemy.y < -150 || enemy.y > canvas.height + 150) {
+                        enemies.splice(index, 1);
+                    }
+                });
+
+                // Shard Processing
+                shards.forEach((shard, index) => {
+                    shard.draw();
+                    const dist = Math.hypot(player.x - shard.x, player.y - shard.y);
+                    // Slightly larger collection radius
+                    if (dist < player.radius + shard.radius + 15) {
+                        shards.splice(index, 1);
+                        score += 10;
+                        scoreEl.innerText = score;
+                        spawnExplosion(shard.x, shard.y, '#00ffff');
+                        // Reset idle timer to encourage next spawn
+                        shardTimer = 1000; 
+                    }
+                });
+            }
+
+            // Draw Trail
+            if (gameState !== 'GAMEOVER') {
+                ctx.beginPath();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = 'rgba(0, 255, 255, 0.4)';
+                player.trail.forEach((p, i) => { i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); });
+                ctx.stroke();
+
+                // Draw Player
+                ctx.beginPath();
+                ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+                ctx.fillStyle = player.color;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = player.color;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            // Particles
+            particles.forEach((p, index) => {
+                p.update();
+                p.draw();
+                if (p.life <= 0) particles.splice(index, 1);
+            });
+
+            requestAnimationFrame(update);
+        }
+
+        startBtn.addEventListener('click', initGame);
+        restartBtn.addEventListener('click', initGame);
+
+        // Initial background loop
+        requestAnimationFrame(update);
+    </script>
+</body>
+</html>
